@@ -1,109 +1,130 @@
+/**
+ * INDEX.JS — Bot entry point
+ * ---------------------------
+ * Expects this folder structure:
+ *   commands/   -> each file exports { data, execute }
+ *   data/       -> JSON storage (economy.json, lastfm_links.json, etc.)
+ *   utils/      -> shared helper functions
+ *   .env        -> DISCORD_TOKEN, CLIENT_ID, LASTFM_API_KEY
+ *
+ * Each command file in commands/ should look like:
+ *
+ *   const { SlashCommandBuilder } = require('discord.js');
+ *   module.exports = {
+ *     data: new SlashCommandBuilder().setName('ping').setDescription('Replies pong'),
+ *     async execute(interaction) {
+ *       await interaction.reply('Pong!');
+ *     },
+ *   };
+ *
+ * Run: node index.js
+ * (Run deploy-commands.js separately whenever you add/change a command)
+ */
+
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const { Client, Collection, GatewayIntentBits, PermissionFlagsBits } = require('discord.js');
+const {
+  Client,
+  GatewayIntentBits,
+  Partials,
+  Collection,
+} = require('discord.js');
+
+const TOKEN = process.env.DISCORD_TOKEN;
+
+if (!TOKEN) {
+  console.error('❌ Missing DISCORD_TOKEN in .env');
+  process.exit(1);
+}
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.GuildMembers,
     GatewayIntentBits.MessageContent,
   ],
+  partials: [Partials.Channel],
 });
 
+// ---------------------------------------------------------------------------
+// LOAD COMMANDS
+// ---------------------------------------------------------------------------
 client.commands = new Collection();
 
 const commandsPath = path.join(__dirname, 'commands');
-const commandFiles = fs.readdirSync(commandsPath).filter((file) => file.endsWith('.js'));
+if (fs.existsSync(commandsPath)) {
+  const commandFiles = fs.readdirSync(commandsPath).filter((file) => file.endsWith('.js'));
 
-for (const file of commandFiles) {
-  const command = require(path.join(commandsPath, file));
-  if ('data' in command && 'execute' in command) {
-    client.commands.set(command.data.name, command);
-  } else {
-    console.warn(`Command file ${file} is missing "data" or "execute".`);
+  for (const file of commandFiles) {
+    const filePath = path.join(commandsPath, file);
+    const command = require(filePath);
+
+    if ('data' in command && 'execute' in command) {
+      client.commands.set(command.data.name, command);
+      console.log(`✅ Loaded command: /${command.data.name}`);
+    } else {
+      console.warn(`⚠️  Skipped ${file} — missing "data" or "execute" export.`);
+    }
   }
+} else {
+  console.warn('⚠️  No commands/ folder found — no slash commands loaded.');
 }
 
-client.once('ready', () => {
-  console.log(`Logged in as ${client.user.tag}`);
-});
+// ---------------------------------------------------------------------------
+// TAG-TRIGGERED JOKE REPLY
+// ---------------------------------------------------------------------------
+const jokes = [
+  "You tagged me? Bold move. I only respond to people who can handle the truth. 😏",
+  "🤖 beep boop... loading a fresh meme just for you...",
+  "Why did the developer go broke? Because they used up all their cache. 💸",
+  "I'd tell you a joke about UDP, but you might not get it. 📡",
+  "You rang? I was busy pretending to have a life. 🤳",
+  "I'm not saying I'm the best bot in this server... but nobody else got tagged. 👀",
+  "Error 404: your rizz not found. 💀",
+  "I run on caffeine and bad decisions, just like you. ☕",
+];
 
-client.on('guildMemberAdd', async (member) => {
-  try {
-    const { getWelcomeConfig } = require('./utils/configStorage');
-    const { buildWelcomeText } = require('./commands/welcome');
-
-    const config = getWelcomeConfig(member.guild.id);
-    if (!config || !config.enabled) return;
-
-    // Assign the configured role, if possible
-    if (config.roleId) {
-      const role = await member.guild.roles.fetch(config.roleId).catch(() => null);
-      const botMember = member.guild.members.me;
-      if (role && botMember.permissions.has(PermissionFlagsBits.ManageRoles) && role.position < botMember.roles.highest.position) {
-        await member.roles.add(role).catch((err) => console.error('Failed to add welcome role:', err));
-      } else if (role) {
-        console.warn(`Skipped assigning role "${role.name}" in ${member.guild.name}: role hierarchy or permission issue.`);
-      }
-    }
-
-    // Post the welcome message
-    if (config.channelId) {
-      const channel = await member.guild.channels.fetch(config.channelId).catch(() => null);
-      if (channel) {
-        const text = buildWelcomeText(config.message, member);
-        await channel.send(text).catch((err) => console.error('Failed to send welcome message:', err));
-      }
-    }
-  } catch (err) {
-    console.error('Error in guildMemberAdd handler:', err);
+client.on('messageCreate', (message) => {
+  if (message.author.bot) return;
+  if (message.mentions.has(client.user)) {
+    const random = jokes[Math.floor(Math.random() * jokes.length)];
+    message.reply(random);
   }
 });
 
-client.on('messageCreate', async (message) => {
-  try {
-    const { handlePanicMessage } = require('./utils/panicHandler');
-    await handlePanicMessage(message);
-  } catch (err) {
-    console.error('Error in messageCreate handler:', err);
-  }
-});
-
+// ---------------------------------------------------------------------------
+// SLASH COMMAND HANDLING
+// ---------------------------------------------------------------------------
 client.on('interactionCreate', async (interaction) => {
-  if (interaction.isButton() && interaction.customId.startsWith('ticket_')) {
-    try {
-      const { handleTicketButton } = require('./utils/ticketHandler');
-      await handleTicketButton(interaction);
-    } catch (err) {
-      console.error('Error handling ticket button:', err);
-      const errorMessage = { content: 'Something went wrong with that ticket action.', ephemeral: true };
-      if (interaction.replied || interaction.deferred) {
-        await interaction.followUp(errorMessage).catch(() => {});
-      } else {
-        await interaction.reply(errorMessage).catch(() => {});
-      }
-    }
-    return;
-  }
-
   if (!interaction.isChatInputCommand()) return;
 
   const command = client.commands.get(interaction.commandName);
-  if (!command) return;
+  if (!command) {
+    console.warn(`⚠️  No command matching /${interaction.commandName} was found.`);
+    return;
+  }
 
   try {
-    await command.execute(interaction);
+    await command.execute(interaction, client);
   } catch (err) {
-    console.error(`Error executing /${interaction.commandName}:`, err);
-    const errorMessage = { content: 'Something went wrong running that command.', ephemeral: true };
+    console.error(`❌ Error executing /${interaction.commandName}:`, err);
+    const errorPayload = { content: '❌ There was an error running that command.', ephemeral: true };
+
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(errorMessage);
+      await interaction.followUp(errorPayload);
     } else {
-      await interaction.reply(errorMessage);
+      await interaction.reply(errorPayload);
     }
   }
 });
 
-client.login(process.env.DISCORD_TOKEN);
+// ---------------------------------------------------------------------------
+// READY + LOGIN
+// ---------------------------------------------------------------------------
+client.once('ready', () => {
+  console.log(`✅ Logged in as ${client.user.tag}`);
+  console.log(`📦 ${client.commands.size} command(s) loaded.`);
+});
+
+client.login(TOKEN);
