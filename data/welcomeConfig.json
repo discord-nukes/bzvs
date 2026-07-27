@@ -1,1 +1,14 @@
-{}
+{
+  "1512123356521041980": {
+    "roleId": "1526296742243467416",
+    "channelId": "1526279578283413605",
+    "message": "Welcome {user} to {server}! 🎉",
+    "enabled": true
+  },
+  "1530580509254488246": {
+    "roleId": "1530580509254488249",
+    "channelId": "1530580510542135465",
+    "message": "Welcome {user} to {server}! 🎉",
+    "enabled": true
+  }
+}
